@@ -1,10 +1,8 @@
 # Wokwi Library List
 # See https://docs.wokwi.com/guides/libraries
 
-# Automatically added based on includes:
-Adafruit GFX Library
 Adafruit MPU6050
-Adafruit SSD1306
+U8g2_for_Adafruit_GFX
 U8g2
-DHT22
-BMP280
+HttpClient
+ArduinoJson
