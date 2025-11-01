@@ -25,8 +25,14 @@ Adafruit_MPU6050 mpu;
 // State variables
 bool personDetected = false;
 bool systemActive = false;
+bool displayNeedsUpdate = true; // Флаг для обновления дисплея
 unsigned long lastRequestTime = 0;
 const long requestInterval = 5000; // Check every 5 seconds
+
+// Переменные для хранения предыдущих значений сенсоров
+float lastNtcTemp = -100;
+float lastMpuTemp = -100;
+float lastAccX = -100, lastAccY = -100, lastAccZ = -100;
 
 // --- ФУНКЦИЯ ДЛЯ ПРОВЕРКИ ОБНАРУЖЕНИЯ ЧЕЛОВЕКА ---
 void checkPersonDetection() {
@@ -40,40 +46,28 @@ void checkPersonDetection() {
       Serial.print("Server Response: ");
       Serial.println(payload);
 
-      JsonDocument doc;  // Updated: use JsonDocument instead of DynamicJsonDocument
+      JsonDocument doc;
       DeserializationError error = deserializeJson(doc, payload);
       
       if (!error) {
-        // Updated: use modern ArduinoJson syntax
-        if (doc["is_person"].is<bool>()) {
-          bool newPersonStatus = doc["is_person"];
+        if (doc["content"]["is_portrait"].is<bool>()) {
+          bool newPersonStatus = doc["content"]["is_portrait"];
           Serial.print("Person detected: ");
           Serial.println(newPersonStatus ? "YES" : "NO");
           
           if (newPersonStatus != personDetected) {
             personDetected = newPersonStatus;
-            systemActive = personDetected; // Turn system on/off based on detection
+            systemActive = personDetected;
+            displayNeedsUpdate = true; // Данные изменились - нужно обновить дисплей
             
             if (systemActive) {
-              // Person detected - wake up system
               Serial.println("=== SYSTEM ACTIVATED ===");
-              u8x8.clearDisplay();
-              u8x8.setCursor(0, 0);
-              u8x8.print("PERSON DETECTED!");
-              u8x8.setCursor(0, 1);
-              u8x8.print("SYSTEM ACTIVE");
             } else {
-              // No person - go to sleep mode
               Serial.println("=== SYSTEM STANDBY ===");
-              u8x8.clearDisplay();
-              u8x8.setCursor(0, 0);
-              u8x8.print("NO PERSON");
-              u8x8.setCursor(0, 1);
-              u8x8.print("STANDBY MODE");
             }
           }
         } else {
-          Serial.println("JSON missing 'is_person' field");
+          Serial.println("JSON missing 'is_portrait' field");
         }
       } else {
         Serial.print("JSON parsing failed: ");
@@ -86,6 +80,43 @@ void checkPersonDetection() {
   } else {
     Serial.println("WiFi not connected");
   }
+}
+
+// --- ФУНКЦИЯ ОТОБРАЖЕНИЯ РЕЖИМА АКТИВНОСТИ ---
+void displayActiveMode() {
+  u8x8.clearDisplay();
+  u8x8.setCursor(0, 0);
+  u8x8.print("PERSON DETECTED");
+  
+  u8x8.setCursor(0, 2);
+  u8x8.print("T(NTC): ");
+  u8x8.print(lastNtcTemp, 1);
+  u8x8.print("C");
+
+  u8x8.setCursor(0, 3);
+  u8x8.print("T(MPU): ");
+  u8x8.print(lastMpuTemp, 1);
+  u8x8.print("C");
+
+  u8x8.setCursor(0, 5);
+  u8x8.print("Acc X:"); u8x8.print(lastAccX, 2);
+  u8x8.setCursor(0, 6);
+  u8x8.print("Acc Y:"); u8x8.print(lastAccY, 2);
+  u8x8.setCursor(0, 7);
+  u8x8.print("Acc Z:"); u8x8.print(lastAccZ, 2);
+}
+
+// --- ФУНКЦИЯ ОТОБРАЖЕНИЯ РЕЖИМА ОЖИДАНИЯ ---
+void displayStandbyMode() {
+  u8x8.clearDisplay();
+  u8x8.setCursor(0, 0);
+  u8x8.print("STANDBY MODE");
+  u8x8.setCursor(0, 2);
+  u8x8.print("No person");
+  u8x8.setCursor(0, 3);
+  u8x8.print("detected");
+  u8x8.setCursor(0, 5);
+  u8x8.print("Waiting...");
 }
 
 void setup() {
@@ -127,10 +158,13 @@ void setup() {
   
   // Initial check for person detection
   checkPersonDetection();
+  
+  // Первоначальное отображение статуса
+  displayNeedsUpdate = true;
 }
 
 void loop() {
-  // --- Always check for person detection periodically ---
+  // --- Check for person detection periodically ---
   if (millis() - lastRequestTime >= requestInterval) {
     checkPersonDetection();
     lastRequestTime = millis();
@@ -151,49 +185,41 @@ void loop() {
     int analogValue = analogRead(ntcPin);
     float temperatureNTC = 1 / (log(1 / (ADC_MAX_VALUE / analogValue - 1)) / BETA + 1.0 / 298.15) - 273.15;
 
-    // Serial output
-    Serial.print("ACTIVE | T(NTC): "); 
-    Serial.print(temperatureNTC, 1); 
-    Serial.print(" C | Acc Z: "); 
-    Serial.print(accZ, 2); 
-    Serial.println(" g");
+    // Проверяем, изменились ли данные сенсоров значительно
+    bool sensorsChanged = (abs(temperatureNTC - lastNtcTemp) > 0.1) ||
+                         (abs(mpuTemp - lastMpuTemp) > 0.1) ||
+                         (abs(accX - lastAccX) > 0.01) ||
+                         (abs(accY - lastAccY) > 0.01) ||
+                         (abs(accZ - lastAccZ) > 0.01);
 
-    // Display sensor data
-    u8x8.clearDisplay();
-    u8x8.setCursor(0, 0);
-    u8x8.print("PERSON DETECTED");
-    
-    u8x8.setCursor(0, 2);
-    u8x8.print("T(NTC): ");
-    u8x8.print(temperatureNTC, 1);
-    u8x8.print("C");
+    if (sensorsChanged || displayNeedsUpdate) {
+      // Обновляем предыдущие значения
+      lastNtcTemp = temperatureNTC;
+      lastMpuTemp = mpuTemp;
+      lastAccX = accX;
+      lastAccY = accY;
+      lastAccZ = accZ;
+      
+      // Serial output
+      Serial.print("ACTIVE | T(NTC): "); 
+      Serial.print(temperatureNTC, 1); 
+      Serial.print(" C | Acc Z: "); 
+      Serial.print(accZ, 2); 
+      Serial.println(" g");
 
-    u8x8.setCursor(0, 3);
-    u8x8.print("T(MPU): ");
-    u8x8.print(mpuTemp, 1);
-    u8x8.print("C");
-
-    u8x8.setCursor(0, 5);
-    u8x8.print("Acc X:"); u8x8.print(accX, 2);
-    u8x8.setCursor(0, 6);
-    u8x8.print("Acc Y:"); u8x8.print(accY, 2);
-    u8x8.setCursor(0, 7);
-    u8x8.print("Acc Z:"); u8x8.print(accZ, 2);
+      // Display sensor data
+      displayActiveMode();
+      displayNeedsUpdate = false;
+    }
     
   } else {
     // === NO PERSON DETECTED - STANDBY MODE ===
-    // Minimal activity - just show standby message
-    u8x8.clearDisplay();
-    u8x8.setCursor(0, 0);
-    u8x8.print("STANDBY MODE");
-    u8x8.setCursor(0, 2);
-    u8x8.print("No person");
-    u8x8.setCursor(0, 3);
-    u8x8.print("detected");
-    u8x8.setCursor(0, 5);
-    u8x8.print("Waiting...");
+    if (displayNeedsUpdate) {
+      displayStandbyMode();
+      displayNeedsUpdate = false;
+    }
     
-    // Optional: Add delay to save power in standby
-    delay(1000);
+    // Небольшая задержка для экономии энергии
+    delay(100);
   }
 }
